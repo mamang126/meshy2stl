@@ -49,16 +49,6 @@ Edit the input filename inside `convert.mjs` before running. Outputs `model.glb`
 
 ---
 
-## How it works
-
-Meshy.ai serves 3D models as AES-GCM encrypted `.meshy` files, decrypted by a proprietary WebAssembly module (`mesh_loader.wasm`). The WASM exposes a `processMeshyFile()` function gated behind an HMAC-based authorization check.
-
-This tool patches the auth check out of the WASM binary (function 276, the `isAuthorized` check at memory address `0x8708`) so that decryption works locally without needing a valid Meshy.ai session token.
-
-The decrypted output is a Binary glTF (GLB) with `KHR_mesh_quantization`. The STL exporter dequantizes the uint16 vertex positions and converts from glTF Y-up to slicer Z-up coordinates.
-
----
-
 ## Files
 
 | File | Description |
