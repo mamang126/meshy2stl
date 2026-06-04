@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Meshy → GLB Converter</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f0f11;
+      color: #e8e8e8;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      padding: 24px;
+    }
+
+    h1 {
+      font-size: 1.6rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    h1 span { color: #7c6af7; }
+
+    #drop-zone {
+      width: 100%;
+      max-width: 480px;
+      border: 2px dashed #333;
+      border-radius: 16px;
+      padding: 48px 32px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      background: #17171a;
+    }
+
+    #drop-zone.over {
+      border-color: #7c6af7;
+      background: #1e1b30;
+    }
+
+    #drop-zone svg {
+      display: block;
+      margin: 0 auto 16px;
+      opacity: 0.5;
+    }
+
+    #drop-zone p { color: #888; font-size: 0.9rem; margin-top: 6px; }
+    #drop-zone strong { color: #ccc; }
+
+    #file-input { display: none; }
+
+    #status-box {
+      width: 100%;
+      max-width: 480px;
+      background: #17171a;
+      border-radius: 12px;
+      padding: 20px 24px;
+      font-size: 0.88rem;
+      display: none;
+    }
+
+    #status-box.visible { display: block; }
+
+    #status-label {
+      font-weight: 600;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #7c6af7;
+      animation: pulse 1s infinite alternate;
+    }
+
+    @keyframes pulse { to { opacity: 0.2; } }
+
+    .dot.done { background: #4caf7d; animation: none; }
+    .dot.error { background: #e05252; animation: none; }
+
+    #progress-bar-wrap {
+      background: #2a2a2e;
+      border-radius: 99px;
+      height: 6px;
+      overflow: hidden;
+      margin-bottom: 12px;
+    }
+
+    #progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #7c6af7, #a78bfa);
+      transition: width 0.3s ease;
+      border-radius: 99px;
+    }
+
+    #log {
+      color: #666;
+      font-family: monospace;
+      font-size: 0.8rem;
+      line-height: 1.6;
+      max-height: 120px;
+      overflow-y: auto;
+    }
+
+    #download-btn {
+      display: none;
+      width: 100%;
+      max-width: 480px;
+      padding: 14px;
+      background: #7c6af7;
+      color: #fff;
+      border: none;
+      border-radius: 12px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+      text-align: center;
+    }
+
+    #download-btn:hover { background: #6b5ce6; }
+    #download-btn.visible { display: block; }
+
+    footer { color: #444; font-size: 0.78rem; }
+  </style>
+</head>
+<body>
+
+  <h1>Meshy → <span>GLB</span> Converter</h1>
+
+  <div id="drop-zone">
+    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+      <polyline points="17 8 12 3 7 8"/>
+      <line x1="12" y1="3" x2="12" y2="15"/>
+    </svg>
+    <strong>Drop a .meshy file here</strong>
+    <p>or click to browse</p>
+    <input type="file" id="file-input" accept=".meshy" />
+  </div>
+
+  <div id="status-box">
+    <div id="status-label"><span class="dot" id="dot"></span><span id="status-text">Loading WASM…</span></div>
+    <div id="progress-bar-wrap"><div id="progress-bar"></div></div>
+    <div id="log"></div>
+  </div>
+
+  <button id="download-btn">⬇ Download model.glb</button>
+
+  <footer>Conversion runs entirely in your browser — no files are uploaded.</footer>
+
+  <script type="module">
+    const dropZone   = document.getElementById('drop-zone');
+    const fileInput  = document.getElementById('file-input');
+    const statusBox  = document.getElementById('status-box');
+    const statusText = document.getElementById('status-text');
+    const dot        = document.getElementById('dot');
+    const progressBar= document.getElementById('progress-bar');
+    const logEl      = document.getElementById('log');
+    const dlBtn      = document.getElementById('download-btn');
+
+    let glbBlob = null;
+
+    function log(msg) {
+      logEl.textContent += msg + '\n';
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function setProgress(pct) {
+      progressBar.style.width = pct + '%';
+    }
+
+    function setStatus(text, state = 'working') {
+      statusText.textContent = text;
+      dot.className = 'dot' + (state === 'done' ? ' done' : state === 'error' ? ' error' : '');
+    }
+
+    // ── Drag & drop ──────────────────────────────────────────────
+    dropZone.addEventListener('click', () => fileInput.click());
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('over'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('over'));
+    dropZone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropZone.classList.remove('over');
+      const file = e.dataTransfer.files[0];
+      if (file) handleFile(file);
+    });
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files[0]) handleFile(fileInput.files[0]);
+    });
+
+    // ── Download button ──────────────────────────────────────────
+    dlBtn.addEventListener('click', () => {
+      if (!glbBlob) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(glbBlob);
+      a.download = 'model.glb';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+
+    // ── Main conversion ──────────────────────────────────────────
+    async function handleFile(file) {
+      glbBlob = null;
+      dlBtn.classList.remove('visible');
+      logEl.textContent = '';
+      statusBox.classList.add('visible');
+      setStatus('Reading file…');
+      setProgress(5);
+
+      let meshBytes;
+      try {
+        const buf = await file.arrayBuffer();
+        meshBytes = new Uint8Array(buf);
+        log(`File: ${file.name} (${(meshBytes.length / 1024 / 1024).toFixed(2)} MB)`);
+      } catch (e) {
+        setStatus('Failed to read file.', 'error');
+        log('Error: ' + e.message);
+        return;
+      }
+
+      setStatus('Initialising WASM…');
+      setProgress(20);
+
+      let instance;
+      try {
+        const Module = (await import('./mesh_loader.js')).default;
+        instance = await Module({
+          locateFile: (p) => p === 'mesh_loader.wasm' ? './mesh_loader_patched.wasm' : p,
+          noExitRuntime: true,
+          print:    (s) => log('[wasm] ' + s),
+          printErr: (s) => { /* suppress auth noise */ },
+        });
+        log('WASM ready.');
+      } catch (e) {
+        setStatus('Failed to load WASM.', 'error');
+        log('Error: ' + e.message);
+        return;
+      }
+
+      setStatus('Decrypting mesh…');
+      setProgress(55);
+
+      try {
+        const result = instance.processMeshyFile(meshBytes);
+
+        if (!result || !result.success) {
+          throw new Error('processMeshyFile returned failure');
+        }
+
+        // result.data is an object with numeric keys (Emscripten bridge)
+        const raw = result.data;
+        const len = Object.keys(raw).length;
+        const glbBytes = new Uint8Array(len);
+        for (let i = 0; i < len; i++) glbBytes[i] = raw[i];
+
+        // Validate GLB magic "glTF"
+        if (glbBytes[0] !== 0x67 || glbBytes[1] !== 0x6C || glbBytes[2] !== 0x54 || glbBytes[3] !== 0x46) {
+          throw new Error('Output is not a valid GLB file');
+        }
+
+        setProgress(90);
+        glbBlob = new Blob([glbBytes], { type: 'model/gltf-binary' });
+        const sizeMB = (glbBytes.length / 1024 / 1024).toFixed(2);
+        log(`Output: ${sizeMB} MB GLB (Binary glTF v2)`);
+        setStatus('Done!', 'done');
+        setProgress(100);
+        dlBtn.classList.add('visible');
+      } catch (e) {
+        setStatus('Conversion failed.', 'error');
+        log('Error: ' + (e.message || String(e)));
+      }
+    }
+  </script>
+</body>
+</html>

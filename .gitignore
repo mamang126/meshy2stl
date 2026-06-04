@@ -1,0 +1,10 @@
+node_modules/
+
+# Generated outputs (not source)
+model.glb
+model.stl
+*.meshy
+
+# Intermediate WASM disassembly (regenerable via disasm.mjs + patch_wasm.mjs)
+mesh_loader.wat
+mesh_loader_patched.wat
